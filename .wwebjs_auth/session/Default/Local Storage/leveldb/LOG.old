@@ -1,0 +1,18 @@
+2026/11/02-11:12:13.739 4904 Reusing MANIFEST /Users/saraserra/Desktop/bot de prueba/.wwebjs_auth/session/Default/Local Storage/leveldb/MANIFEST-000001
+2026/11/02-11:12:13.745 4904 Recovering log #44
+2026/11/02-11:12:13.746 4904 Reusing old log /Users/saraserra/Desktop/bot de prueba/.wwebjs_auth/session/Default/Local Storage/leveldb/000044.log 
+2026/11/02-11:22:22.709 4908 Level-0 table #48: started
+2026/11/02-11:22:22.714 4908 Level-0 table #48: 13029 bytes OK
+2026/11/02-11:22:22.720 4908 Delete type=0 #44
+2026/11/02-11:22:22.727 4908 Compacting 4@0 + 1@1 files
+2026/11/02-11:22:22.733 4908 Generated table #49@0: 201 keys, 24041 bytes
+2026/11/02-11:22:22.733 4908 Compacted 4@0 + 1@1 files => 24041 bytes
+2026/11/02-11:22:22.735 4908 compacted to: files[ 0 1 1 0 0 0 0 ]
+2026/11/02-11:22:22.736 4908 Delete type=2 #48
+2026/11/02-11:22:22.737 4908 Delete type=2 #39
+2026/11/02-11:22:22.737 4908 Delete type=2 #37
+2026/11/02-11:22:22.737 4908 Delete type=2 #42
+2026/11/02-11:22:22.737 4908 Delete type=2 #45
+2026/11/02-18:18:35.061 4908 Level-0 table #51: started
+2026/11/02-18:18:35.069 4908 Level-0 table #51: 12665 bytes OK
+2026/11/02-18:18:35.075 4908 Delete type=0 #47
