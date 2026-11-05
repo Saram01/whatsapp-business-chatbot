@@ -1,0 +1,10 @@
+node_modules/
+.wwebjs_auth/
+.wwebjs_cache/
+
+usuarios.json
+leads.json
+
+versions/leads-v5.json
+versions/usuarios-v5.json
+
