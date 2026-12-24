@@ -1,11 +1,12 @@
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { Client, LocalAuth, Message } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const fs = require('fs');
 const path = require('path');
 
 const archivoUsuarios = path.join(__dirname, 'usuarios.json');
 const archivoLeads = path.join(__dirname, 'leads.json');
-const opcionesMenu = ['1', '2', '3', '4', '5'];
+const archivoMensajesProcesados = path.join(__dirname, 'mensajes-procesados.json');
+const opcionesMenu = ['1', '2', '3', '4', '5', '6'];
 
 function cargarJson(ruta, valorInicial) {
     if (!fs.existsSync(ruta)) {
@@ -42,9 +43,17 @@ if (usuariosModificados) {
 }
 
 const leads = cargarJson(archivoLeads, []);
+const idsMensajesProcesados = cargarJson(archivoMensajesProcesados, []);
+if (!Array.isArray(idsMensajesProcesados) || !idsMensajesProcesados.every((id) => typeof id === 'string')) {
+    throw new TypeError(`El archivo ${archivoMensajesProcesados} debe contener un arreglo de IDs de mensajes.`);
+}
+const mensajesProcesados = new Set(idsMensajesProcesados);
+const mensajesEnProceso = new Set();
 const consentimientosPendientes = new Set();
 const consentimientosAceptados = new Set();
 const consentimientosRechazados = new Set();
+let recuperacionEnCurso = false;
+let estructuraMensajeRecuperadoRegistrada = false;
 
 function reiniciarUltimoComando(usuario) {
     const registro = usuarios[usuario];
@@ -72,12 +81,19 @@ const client = new Client({
 
 async function mostrarPoliticaDatos(message) {
     await message.reply(`
-🔒 *POLÍTICA DE TRATAMIENTO DE DATOS*
+📖 Política de Tratamiento de Datos
 
-Al continuar, usted autoriza el tratamiento de sus datos personales para fines de contacto, atención comercial y seguimiento de solicitudes por parte de Serra Port Services S.A.S.
+👋 Bienvenido(a) a Serra Port Services S.A.S.
 
-1️⃣ Acepto
-2️⃣ No acepto
+Para brindarle una mejor atención, requerimos su autorización para el tratamiento de datos personales.
+
+Por favor, siga las instrucciones indicadas por el chatbot y responda escribiendo únicamente el número de la opción deseada.
+
+1 - Acepto ✅
+2 - No acepto ❌
+
+⚓ Serra Port Services S.A.S.
+🌎 Maritime, Logistics and Commercial Solutions
 `);
 }
 
@@ -102,12 +118,13 @@ async function mostrarMenuES(message) {
 
 Seleccione una opción:
 
-1️⃣ División de Tripulación 👨‍✈️
+1️⃣ División de Tripulación (Oportunidades en Cruceros) 🚢👨‍💼
 2️⃣ División de Comercio y Logística 🚢
 3️⃣ Atención Comercial 📈
 4️⃣ Proveedores y Aliados 🤝
 5️⃣ Servicio al Cliente y Seguimiento 📋
-6️⃣ Cambiar idioma 🌐
+6️⃣ Atención al Cliente 👨‍💼
+7️⃣ Cambiar idioma 🌐
 
 Gracias por confiar en Serra Port Services.
 `);
@@ -119,12 +136,13 @@ async function mostrarMenuEN(message) {
 
 Please select an option:
 
-1️⃣ Crew Division 👨‍✈️
+1️⃣ Crew Division (Cruise Opportunities) 🚢👨‍💼
 2️⃣ Trade & Logistics Division 🚢
 3️⃣ Commercial Assistance 📈
 4️⃣ Suppliers & Partners 🤝
 5️⃣ Customer Service & Follow-up 📋
-6️⃣ Change Language 🌐
+6️⃣ Customer Service 👨‍💼
+7️⃣ Change Language 🌐
 
 Thank you for choosing Serra Port Services.
 `);
@@ -162,6 +180,7 @@ client.on('qr', (qr) => {
 
 client.on('ready', () => {
     console.log('✅ Serra Bot conectado');
+    void recuperarMensajesPendientes();
 });
 
 client.on('auth_failure', (msg) => {
@@ -176,10 +195,34 @@ client.on('disconnected', (reason) => {
 // MENSAJES
 // =========================
 
-client.on('message', async (message) => {
+async function procesarMensaje(message) {
+    const id = message.id;
+    const remoteId = typeof id?.remote === 'string'
+        ? id.remote
+        : id?.remote?._serialized;
+    const idMensaje = typeof id === 'string'
+        ? id
+        : typeof id?._serialized === 'string'
+            ? id._serialized
+            : typeof id?.id === 'string' && remoteId && typeof id?.fromMe === 'boolean'
+                ? `${id.fromMe}_${remoteId}_${id.id}`
+                : null;
 
+    if (!idMensaje) {
+        console.warn('⚠️ El mensaje no tiene un identificador estable; se procesará sin deduplicación persistente.', {
+            keys: Object.keys(message),
+            id: message.id,
+            body: message.body,
+            from: message.from,
+            type: message.type
+        });
+    }
+
+    if (idMensaje && (mensajesProcesados.has(idMensaje) || mensajesEnProceso.has(idMensaje))) return;
+
+    if (idMensaje) mensajesEnProceso.add(idMensaje);
+    let procesamientoCorrecto = true;
     try {
-
         // Ignorar mensajes propios
         if (message.fromMe) return;
 
@@ -191,6 +234,12 @@ client.on('message', async (message) => {
 
         // Ignorar mensajes vacíos
         if (!message.body || !message.body.trim()) return;
+
+        const contacto = await message.getContact();
+        if (typeof contacto.isMyContact !== 'boolean') {
+            throw new Error(`No se pudo determinar si el contacto ${message.from} está guardado en WhatsApp.`);
+        }
+        if (contacto.isMyContact) return;
 
         const texto = message.body.toLowerCase().trim();
         const usuario = message.from;
@@ -284,7 +333,7 @@ Muchas gracias por su comprensión.
 
         const idioma = registro.idioma;
 
-        if (texto === '6') {
+        if (texto === '7') {
             delete usuarios[usuario];
             guardarJson(archivoUsuarios, usuarios);
             await mostrarSeleccionIdioma(message);
@@ -419,6 +468,17 @@ Nuestro equipo le orientará sobre los siguientes pasos.
 *Serra Port Services | Servicio al Cliente*
 
 0️⃣ Inicio 🏠
+`,
+                6: `
+👨‍💼 Atención al Cliente
+
+Gracias por comunicarse con Serra Port Services S.A.S. Estamos a su disposición para ayudarle.
+
+Por favor, indíquenos su nombre, el motivo de su consulta y, si aplica, el número de referencia relacionado. Nuestro equipo revisará su solicitud y se pondrá en contacto con usted.
+
+*Serra Port Services | Atención al Cliente*
+
+0️⃣ Inicio 🏠
 `
             },
             en: {
@@ -515,6 +575,17 @@ Our team will guide you through the next steps.
 *Serra Port Services | Customer Service*
 
 0️⃣ Home 🏠
+`,
+                6: `
+👨‍💼 Customer Service
+
+Thank you for contacting Serra Port Services S.A.S. We are here to help.
+
+Please provide your name, the reason for your inquiry, and, if applicable, the related reference number. Our team will review your request and get in touch with you.
+
+*Serra Port Services | Customer Service*
+
+0️⃣ Home 🏠
 `
             }
         };
@@ -522,11 +593,326 @@ Our team will guide you through the next steps.
         await message.reply(respuestas[idioma][texto]);
 
     } catch (error) {
+        console.error('ERROR procesando mensaje:', error);
+        procesamientoCorrecto = false;
+    } finally {
+        if (procesamientoCorrecto) {
+            if (idMensaje) {
+                try {
+                    guardarJson(archivoMensajesProcesados, [...mensajesProcesados, idMensaje]);
+                    mensajesProcesados.add(idMensaje);
+                } catch (error) {
+                    console.error(`ERROR guardando el ID procesado ${idMensaje}:`, error);
+                }
+            }
+        }
+        if (idMensaje) mensajesEnProceso.delete(idMensaje);
+    }
+}
 
-        console.error('ERROR:', error);
+async function recuperarMensajesDesdeColeccion(chatId, limite) {
+    const resultado = await client.pupPage.evaluate((idChat, limiteMensajes) => {
+        const coleccionChat = window.require('WAWebCollections').Chat;
+        const chat = coleccionChat.getModelsArray().find(
+            (elemento) => elemento.id?._serialized === idChat
+        );
+        if (!chat) {
+            return { chat: null, mensajes: [] };
+        }
 
+        const resumirMensaje = (mensaje) => {
+            if (!mensaje) return null;
+            const id = mensaje.id;
+            return {
+                id: id ? {
+                    fromMe: id.fromMe,
+                    remote: typeof id.remote === 'string' ? id.remote : id.remote?._serialized,
+                    id: id.id,
+                    serialized: id._serialized
+                } : null,
+                body: mensaje.body || mensaje.caption || '',
+                type: mensaje.type,
+                timestamp: mensaje.t,
+                from: typeof mensaje.from === 'string' ? mensaje.from : mensaje.from?._serialized
+            };
+        };
+
+        const ultimaClave = chat.lastReceivedKey;
+        const ultimaMensaje = ultimaClave
+            ? window.require('WAWebCollections').Msg.get(ultimaClave._serialized)
+            : null;
+        const mensajesEntrantes = chat.msgs.getModelsArray()
+            .filter((mensaje) => !mensaje.isNotification && mensaje.id?.fromMe === false)
+            .sort((a, b) => a.t - b.t)
+            .slice(-Math.max(1, limiteMensajes));
+
+        return {
+            chat: {
+                id: chat.id?._serialized,
+                unreadCount: chat.unreadCount,
+                name: chat.formattedTitle || chat.name || null,
+                isGroup: Boolean(chat.groupMetadata) || chat.id?._serialized?.endsWith('@g.us'),
+                lastMessage: resumirMensaje(ultimaMensaje)
+            },
+            mensajes: mensajesEntrantes.map((mensaje) => window.WWebJS.getMessageModel(mensaje))
+        };
+    }, chatId, limite);
+
+    if (!resultado.chat) return resultado;
+    return {
+        chat: resultado.chat,
+        mensajes: resultado.mensajes.map((mensaje) => new Message(client, mensaje))
+    };
+}
+
+async function recuperarMensajesPendientes() {
+    if (recuperacionEnCurso) {
+        console.log('⏳ La recuperación de mensajes pendientes ya está en curso.');
+        return;
     }
 
-});
+    recuperacionEnCurso = true;
+    console.log('🔎 Inicio de recuperarMensajesPendientes().');
+
+    const registrarErrorDetallado = (contexto, error) => {
+        console.error(`❌ ${contexto}`);
+        console.error('error.message:', error?.message);
+        console.error('error.name:', error?.name);
+        console.error('error.stack:', error?.stack);
+        try {
+            console.error('JSON.stringify(error):', JSON.stringify(error));
+        } catch (serializationError) {
+            console.error('JSON.stringify(error) falló:', serializationError?.message || serializationError);
+        }
+    };
+
+    try {
+        const intervaloEsperaMs = 5000;
+        const tiempoMaximoEsperaMs = 120000;
+        const inicioEspera = Date.now();
+        let estadoWhatsApp;
+
+        while (Date.now() - inicioEspera < tiempoMaximoEsperaMs) {
+            try {
+                estadoWhatsApp = await client.pupPage.evaluate(() => {
+                    const estado = {
+                        wwebjsDisponible: typeof window.WWebJS !== 'undefined',
+                        coleccionDisponible: false,
+                        chatsEnColeccion: 0,
+                        chatsNoLeidos: 0,
+                        sincronizacionCompleta: false,
+                        estadoSocket: 'desconocido'
+                    };
+
+                    try {
+                        const socket = window.require('WAWebSocketModel').Socket;
+                        const coleccionChat = window.require('WAWebCollections').Chat;
+                        const chats = coleccionChat.getModelsArray();
+                        estado.coleccionDisponible = true;
+                        estado.chatsEnColeccion = chats.length;
+                        estado.chatsNoLeidos = chats.filter((chat) => chat.unreadCount > 0).length;
+                        estado.sincronizacionCompleta = socket.hasSynced === true;
+                        estado.estadoSocket = socket.state || 'desconocido';
+                    } catch (error) {
+                        estado.errorInspeccion = {
+                            name: error?.name,
+                            message: error?.message,
+                            stack: error?.stack
+                        };
+                    }
+
+                    return estado;
+                });
+            } catch (error) {
+                registrarErrorDetallado('No se pudo consultar el estado interno de WhatsApp Web.', error);
+            }
+
+            if (
+                estadoWhatsApp?.wwebjsDisponible &&
+                estadoWhatsApp.coleccionDisponible &&
+                estadoWhatsApp.sincronizacionCompleta
+            ) {
+                break;
+            }
+
+            console.log('⏳ WhatsApp Web aún sincroniza o la colección de chats no está lista:', estadoWhatsApp);
+            await new Promise((resolve) => setTimeout(resolve, intervaloEsperaMs));
+        }
+
+        if (
+            !estadoWhatsApp?.wwebjsDisponible ||
+            !estadoWhatsApp.coleccionDisponible ||
+            !estadoWhatsApp.sincronizacionCompleta
+        ) {
+            console.error(
+                `❌ WhatsApp Web no quedó listo tras ${tiempoMaximoEsperaMs / 1000} segundos; no se consultarán chats todavía.`,
+                estadoWhatsApp
+            );
+            return;
+        }
+
+        console.log(`✅ Sincronización inicial completa: ${estadoWhatsApp.sincronizacionCompleta}.`);
+        console.log(`✅ WAWebCollections.Chat disponible: ${estadoWhatsApp.coleccionDisponible}.`);
+        console.log(`📊 Número de chats en la colección: ${estadoWhatsApp.chatsEnColeccion}.`);
+
+        let chatsPendientes;
+        console.log('📥 Sincronización completa y WAWebCollections.Chat disponible; antes de client.getChats().');
+        try {
+            const chats = await client.getChats();
+            console.log(`✅ Después de client.getChats(): ${chats.length} chats encontrados.`);
+            chatsPendientes = chats
+                .filter((chat) => chat.unreadCount > 0)
+                .map((chat) => {
+                    const ultimaMensaje = chat.lastMessage;
+                    return {
+                        id: chat.id._serialized,
+                        unreadCount: chat.unreadCount,
+                        name: chat.name || null,
+                        isGroup: chat.isGroup,
+                        lastMessage: ultimaMensaje ? {
+                            id: ultimaMensaje.id?._serialized || ultimaMensaje.id?.id || null,
+                            body: ultimaMensaje.body || '',
+                            type: ultimaMensaje.type,
+                            timestamp: ultimaMensaje.timestamp
+                        } : null
+                    };
+                });
+        } catch (error) {
+            registrarErrorDetallado('client.getChats() falló; se usará la colección interna como alternativa.', error);
+            try {
+                chatsPendientes = await client.pupPage.evaluate(() => {
+                    const chats = window.require('WAWebCollections').Chat.getModelsArray();
+                    const resumirMensaje = (mensaje) => {
+                        if (!mensaje) return null;
+                        return {
+                            body: mensaje.body || mensaje.caption || '',
+                            type: mensaje.type,
+                            timestamp: mensaje.t,
+                            id: mensaje.id?._serialized || mensaje.id?.id || null
+                        };
+                    };
+                    return chats
+                        .filter((chat) => chat.unreadCount > 0)
+                        .map((chat) => {
+                            const ultimaClave = chat.lastReceivedKey;
+                            const ultimaMensaje = ultimaClave
+                                ? window.require('WAWebCollections').Msg.get(ultimaClave._serialized)
+                                : null;
+                            return {
+                                id: chat.id?._serialized,
+                                unreadCount: chat.unreadCount,
+                                name: chat.formattedTitle || chat.name || null,
+                                isGroup: Boolean(chat.groupMetadata) || chat.id?._serialized?.endsWith('@g.us'),
+                                lastMessage: resumirMensaje(ultimaMensaje)
+                            };
+                        })
+                        .filter((chat) => typeof chat.id === 'string');
+                });
+                console.log('✅ Recuperación alternativa: IDs obtenidos directamente de WAWebCollections.Chat.');
+            } catch (fallbackError) {
+                registrarErrorDetallado('También falló la lectura directa de WAWebCollections.Chat.', fallbackError);
+                return;
+            }
+        }
+
+        console.log(`📊 Número de chats con mensajes no leídos: ${chatsPendientes.length}.`);
+        const chatsLid = chatsPendientes.filter((chat) => chat.id.toLowerCase().endsWith('@lid'));
+        const chatsNoLid = chatsPendientes.length - chatsLid.length;
+        console.log(`📊 Chats no leídos con ID @lid: ${chatsLid.length}.`);
+        console.log(`📊 Chats no leídos que NO son @lid: ${chatsNoLid}.`);
+        if (chatsPendientes.length > 0 && chatsNoLid === 0) {
+            console.warn('⚠️ Todos los chats no leídos usan IDs @lid; esta cuenta está recibiendo chats mediante identificadores LID.');
+        }
+
+        const primerChatLid = chatsPendientes.find((chat) => chat.id.toLowerCase().endsWith('@lid'));
+        if (primerChatLid) {
+            console.log('🔎 Resumen del primer chat @lid encontrado:', {
+                id: primerChatLid.id,
+                unreadCount: primerChatLid.unreadCount,
+                name: primerChatLid.name ?? '(no disponible)',
+                isGroup: primerChatLid.isGroup,
+                lastMessage: primerChatLid.lastMessage ?? null
+            });
+        }
+
+        for (const chatPendiente of chatsPendientes) {
+            if (chatPendiente.isGroup) continue;
+
+            if (chatPendiente.id.toLowerCase().endsWith('@lid')) {
+                try {
+                    console.log(`🧪 Probando recuperación directa desde WAWebCollections.Chat para ${chatPendiente.id}.`);
+                    const resultado = await recuperarMensajesDesdeColeccion(
+                        chatPendiente.id,
+                        chatPendiente.unreadCount
+                    );
+                    if (!resultado.chat) {
+                        console.warn(`⚠️ No se encontró ${chatPendiente.id} directamente en WAWebCollections.Chat.`);
+                        continue;
+                    }
+
+                    console.log('✅ Datos leídos directamente del primer chat @lid:', resultado.chat);
+                    console.log(`📨 Mensajes entrantes recuperados desde la colección: ${resultado.mensajes.length}.`);
+                    for (const message of resultado.mensajes) {
+                        if (!estructuraMensajeRecuperadoRegistrada) {
+                            estructuraMensajeRecuperadoRegistrada = true;
+                            console.log('🔬 Estructura de mensaje recuperado directamente:', {
+                                keys: Object.keys(message),
+                                id: message.id,
+                                body: message.body,
+                                from: message.from,
+                                type: message.type
+                            });
+                        }
+                        await procesarMensaje(message);
+                    }
+                } catch (error) {
+                    registrarErrorDetallado(`Error recuperando directamente desde WAWebCollections.Chat el chat ${chatPendiente.id}.`, error);
+                }
+                continue;
+            }
+
+            try {
+                const chat = await client.getChatById(chatPendiente.id);
+                if (!chat) {
+                    console.warn(`⚠️ No se encontró el chat ${chatPendiente.id} al intentar recuperarlo.`);
+                    continue;
+                }
+
+                console.log(`📨 Recuperando hasta ${chatPendiente.unreadCount} mensajes no leídos del chat ${chatPendiente.id}.`);
+                const mensajes = await chat.fetchMessages({
+                    fromMe: false,
+                    limit: chatPendiente.unreadCount
+                });
+                console.log(`📨 Mensajes recuperados del chat ${chatPendiente.id}: ${mensajes.length}.`);
+
+                for (const message of mensajes) {
+                    if (!estructuraMensajeRecuperadoRegistrada) {
+                        estructuraMensajeRecuperadoRegistrada = true;
+                        console.log('🔬 Estructura de la primera muestra recuperada:', {
+                            keys: Object.keys(message),
+                            id: message.id,
+                            idKeys: message.id && typeof message.id === 'object'
+                                ? Object.keys(message.id)
+                                : [],
+                            body: message.body,
+                            from: message.from,
+                            type: message.type,
+                            rawId: message._data?.id
+                        });
+                    }
+                    await procesarMensaje(message);
+                }
+            } catch (error) {
+                registrarErrorDetallado(`Error recuperando mensajes del chat ${chatPendiente.id}.`, error);
+            }
+        }
+    } catch (error) {
+        registrarErrorDetallado('Error no controlado durante recuperarMensajesPendientes().', error);
+    } finally {
+        recuperacionEnCurso = false;
+    }
+}
+
+client.on('message', procesarMensaje);
 
 client.initialize();
